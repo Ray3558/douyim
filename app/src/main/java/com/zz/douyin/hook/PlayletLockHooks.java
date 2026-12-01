@@ -80,6 +80,10 @@ final class PlayletLockHooks {
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object reason = chain.getArgs().get(0);
+                    if (isAdLockStart(reason)) {
+                        // 实验组这里传 false，但同样代表广告开始阻断，转给自动跳过。
+                        PlayletAdSkipper.onAdLockStart(module, chain.getThisObject());
+                    }
                     if (Boolean.TRUE.equals(chain.getArgs().get(1))
                             && (startsWithPlayletAd(reason) || calledFromPlayletAd())) {
                         module.log(Log.INFO, DouyinModule.TAG, "playlet ad lock bypassed: "
@@ -102,6 +106,11 @@ final class PlayletLockHooks {
                     }
                     return chain.proceed();
                 });
+    }
+
+    /** 39.9.0 为 "PlayletAdBottomPresenter#handleBottomBar: start"。 */
+    private static boolean isAdLockStart(Object reason) {
+        return startsWithPlayletAd(reason) && ((String) reason).endsWith(": start");
     }
 
     private static boolean startsWithPlayletAd(Object reason) {
