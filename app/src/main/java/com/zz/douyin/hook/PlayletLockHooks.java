@@ -10,6 +10,7 @@ import android.view.ViewGroup;
 import android.widget.Toast;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedInterface;
@@ -25,14 +26,22 @@ import io.github.libxposed.api.XposedInterface;
  *       在 {@code isForcePlayFinished} 为假时吞掉上滑手势，并提示“倒计时结束后即可滑动”。</li>
  * </ul>
  *
- * <p>{@code LJJJJIZL} 是混淆名，仅在 39.9.0 确认过；{@code InterceptMoveFrameLayout}
- * 由布局文件引用，类名未混淆。
+ * <p>停用分页器的方法名经过混淆、随版本变化，因此不写死方法名：挂钩
+ * {@code VerticalViewPager} 中所有 {@code void (String, boolean)} 方法（39.9.0 只有这一个），
+ * 仅在原因字符串以 {@code PlayletAd} 开头、且要求停用时改为不停用。另挂未混淆的
+ * {@code setDisableScroll(boolean)} 兜底，只在调用栈来自 {@code PlayletAd*} 类时放行。
+ * {@code InterceptMoveFrameLayout} 由布局文件引用，类名未混淆。
  *
- * <p>诊断：每次启动抖音时以 Toast 显示两个钩子的安装结果，钩子首次生效时也各提示一次，
+ * <p>诊断：每次启动抖音时以 Toast 显示抖音版本与两个钩子的安装结果，钩子首次生效时也各提示一次，
  * 方便在没有 adb 的情况下确认模块是否生效。
  */
 final class PlayletLockHooks {
-    private static final String START_REASON = "PlayletAdBottomPresenter#handleBottomBar: start";
+    private static final String PAGER_CLASS =
+            "com.ss.android.ugc.aweme.common.widget.VerticalViewPager";
+    private static final String GUARD_CLASS =
+            "com.ss.android.ugc.aweme.playlet.pocket.InterceptMoveFrameLayout";
+    /** 广告阻断相关调用方的类名前缀（PlayletAdBottomPresenter、PlayletAdBottomBarPresenter 等）。 */
+    private static final String PLAYLET_AD_PREFIX = "PlayletAd";
     private static final String NOTICE_PREFIX = "抖仙人：";
 
     private static final AtomicBoolean STATUS_SHOWN = new AtomicBoolean();
@@ -46,29 +55,91 @@ final class PlayletLockHooks {
 
     static void installPagerUnlock(DouyinModule module, ClassLoader loader) throws Exception {
         try {
-            Class<?> pager = Class.forName(
-                    "com.ss.android.ugc.aweme.common.widget.VerticalViewPager", false, loader);
-            Method lock = pager.getDeclaredMethod("LJJJJIZL", String.class, boolean.class);
-            module.hook(lock)
-                    .setId("douyin-playlet-ad-unlock")
-                    .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        Object reason = chain.getArgs().get(0);
-                        if (START_REASON.equals(reason)
-                                && Boolean.TRUE.equals(chain.getArgs().get(1))) {
-                            module.log(Log.INFO, DouyinModule.TAG, "playlet ad lock bypassed");
-                            if (PAGER_UNLOCK_REPORTED.compareAndSet(false, true)) {
-                                notice(((View) chain.getThisObject()).getContext(),
-                                        "已解除短剧广告分页锁");
-                            }
-                            return chain.proceed(new Object[]{reason, false});
-                        }
-                        return chain.proceed();
-                    });
-            pagerStatus = "已安装";
+            Class<?> pager = Class.forName(PAGER_CLASS, false, loader);
+            int reasonHooks = 0;
+            for (Method method : pager.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (Modifier.isStatic(method.getModifiers())
+                        || method.getReturnType() != void.class
+                        || params.length != 2
+                        || params[0] != String.class
+                        || params[1] != boolean.class) {
+                    continue;
+                }
+                hookReasonLock(module, method);
+                reasonHooks++;
+            }
+
+            boolean fallback = false;
+            try {
+                Method setDisableScroll = pager.getDeclaredMethod("setDisableScroll", boolean.class);
+                hookDisableScroll(module, setDisableScroll);
+                fallback = true;
+            } catch (NoSuchMethodException ignored) {
+                // 旧版本可能没有该方法，只靠上面的原因字符串钩子。
+            }
+
+            if (reasonHooks == 0 && !fallback) {
+                throw new NoSuchMethodException("no pager lock method found");
+            }
+            module.log(Log.INFO, DouyinModule.TAG, "playlet pager unlock hooked: reason="
+                    + reasonHooks + ", setDisableScroll=" + fallback);
+            pagerStatus = "已安装(" + reasonHooks + (fallback ? "+1" : "") + ")";
         } catch (Exception error) {
             pagerStatus = "失败(" + error.getClass().getSimpleName() + ")";
             throw error;
+        }
+    }
+
+    private static void hookReasonLock(DouyinModule module, Method method) {
+        module.hook(method)
+                .setId("douyin-playlet-ad-unlock-" + method.getName())
+                .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
+                .intercept(chain -> {
+                    Object reason = chain.getArgs().get(0);
+                    if (Boolean.TRUE.equals(chain.getArgs().get(1))
+                            && (startsWithPlayletAd(reason) || calledFromPlayletAd())) {
+                        reportPagerUnlock(module, chain.getThisObject(),
+                                method.getName() + " " + reason);
+                        return chain.proceed(new Object[]{reason, false});
+                    }
+                    return chain.proceed();
+                });
+    }
+
+    private static void hookDisableScroll(DouyinModule module, Method method) {
+        module.hook(method)
+                .setId("douyin-playlet-ad-unlock-disable-scroll")
+                .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
+                .intercept(chain -> {
+                    if (Boolean.TRUE.equals(chain.getArgs().get(0)) && calledFromPlayletAd()) {
+                        reportPagerUnlock(module, chain.getThisObject(), "setDisableScroll");
+                        return chain.proceed(new Object[]{false});
+                    }
+                    return chain.proceed();
+                });
+    }
+
+    private static boolean startsWithPlayletAd(Object reason) {
+        return reason instanceof String && ((String) reason).startsWith(PLAYLET_AD_PREFIX);
+    }
+
+    /** 只在要求停用分页器时调用，频率很低，可以承担取调用栈的开销。 */
+    private static boolean calledFromPlayletAd() {
+        for (StackTraceElement frame : new Throwable().getStackTrace()) {
+            String className = frame.getClassName();
+            int dot = className.lastIndexOf('.');
+            if (className.startsWith(PLAYLET_AD_PREFIX, dot + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void reportPagerUnlock(DouyinModule module, Object pager, String detail) {
+        module.log(Log.INFO, DouyinModule.TAG, "playlet ad lock bypassed: " + detail);
+        if (pager instanceof View && PAGER_UNLOCK_REPORTED.compareAndSet(false, true)) {
+            notice(((View) pager).getContext(), "已解除短剧广告分页锁");
         }
     }
 
@@ -79,9 +150,7 @@ final class PlayletLockHooks {
      */
     static void installSwipeGuardBypass(DouyinModule module, ClassLoader loader) throws Exception {
         try {
-            Class<?> layout = Class.forName(
-                    "com.ss.android.ugc.aweme.playlet.pocket.InterceptMoveFrameLayout",
-                    false, loader);
+            Class<?> layout = Class.forName(GUARD_CLASS, false, loader);
             Method dispatch = layout.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
             XposedInterface.Invoker<?, Method> superDispatch = module.getInvoker(
                     ViewGroup.class.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class));
@@ -109,7 +178,17 @@ final class PlayletLockHooks {
         if (context == null || !STATUS_SHOWN.compareAndSet(false, true)) {
             return;
         }
-        notice(context, "短剧解锁 分页锁" + pagerStatus + "，上滑拦截" + guardStatus);
+        notice(context, "抖音" + douyinVersion(context)
+                + " 分页锁" + pagerStatus + " 上滑拦截" + guardStatus);
+    }
+
+    private static String douyinVersion(Context context) {
+        try {
+            return context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (Exception error) {
+            return "?";
+        }
     }
 
     private static void notice(Context context, String text) {
