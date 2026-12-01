@@ -1837,20 +1837,36 @@ final class ImmersiveUi {
     }
 
     private static boolean swipeToNext(View decor, String reason) {
-        if (!moduleEnabled) return false;
-        long now = SystemClock.uptimeMillis();
-        if (swipeRunning
-                || !decor.isAttachedToWindow()
-                || now - lastSwipeAt < 1_500L) {
-            return false;
-        }
+        if (!moduleEnabled || !decor.isAttachedToWindow()) return false;
         // Ad pages (WebView, 小程序, 互动广告) swallow a gesture aimed at the decor view.
         // Dispatching straight into the feed's own pager bypasses those overlays.
         View gestureTarget = FeedContentTracker.currentPager(decor);
         if (gestureTarget == null || !gestureTarget.isAttachedToWindow()) {
             gestureTarget = decor;
         }
-        final View target = gestureTarget;
+        return swipeTargetToNext(gestureTarget, reason);
+    }
+
+    /**
+     * 短剧广告自动跳过在分页器方法名被混淆、无法直接翻页时使用：对给定分页器注入一次上滑。
+     * 与内容过滤的合成滑动共用节流；被拒绝时返回 false，调用方稍后重试。
+     */
+    static boolean swipePagerToNext(View pager, String reason) {
+        if (!moduleEnabled || pager == null || !pager.isAttachedToWindow()) {
+            return false;
+        }
+        if (!swipeTargetToNext(pager, reason)) {
+            return false;
+        }
+        lastFilteredSwipeAt = lastSwipeAt;
+        return true;
+    }
+
+    private static boolean swipeTargetToNext(View target, String reason) {
+        long now = SystemClock.uptimeMillis();
+        if (swipeRunning || now - lastSwipeAt < 1_500L) {
+            return false;
+        }
         int width = target.getWidth();
         int height = target.getHeight();
         if (width <= 0 || height <= 0) {

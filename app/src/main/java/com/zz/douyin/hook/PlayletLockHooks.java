@@ -147,7 +147,9 @@ final class PlayletLockHooks {
                     if (GUARD_HOOK_REPORTED.compareAndSet(false, true)) {
                         module.log(Log.INFO, DouyinModule.TAG, "playlet swipe guard hook active");
                     }
-                    return superDispatch.invokeSpecial(view, chain.getArgs().get(0));
+                    MotionEvent event = (MotionEvent) chain.getArgs().get(0);
+                    PlayletAdSkipper.onUserTouch(view, event);
+                    return superDispatch.invokeSpecial(view, event);
                 });
     }
 }

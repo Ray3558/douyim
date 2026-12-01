@@ -3,7 +3,9 @@ package com.zz.douyin.hook;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
@@ -11,29 +13,29 @@ import android.widget.Toast;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 短剧页插播广告自动跳过。
  *
- * <p>内容过滤的通用“跳过广告”依赖信息流面板定位当前作品并注入滑动手势，在短剧页不一定能取到。
- * 这里在短剧页自己的切换回调里判断当前作品是不是广告，是就直接对分页器调用
- * {@code setCurrentItem(当前 + 1, true)}；它不受分页器停用标记影响。
+ * <p>内容过滤的通用“跳过广告”依赖信息流面板定位当前作品，在短剧页不一定能取到。这里在短剧页
+ * 自己的切换回调里判断当前作品是不是广告，是就翻到下一页。
  *
- * <p>不同抖音版本的混淆名不同，因此同时挂三个触发点，任一存在即可：
- * <ol>
- *   <li>A：{@code InterceptMoveFrameLayout} 中带 {@code Aweme} 参数的方法（39.9.0 为 {@code LIZIZ(Aweme)}）；</li>
- *   <li>B：{@code SeriesVideoPlayDetailPageFragment.onAwemeChange(Aweme)}，接口方法名未混淆；</li>
- *   <li>C：分页器停用方法收到 {@code PlayletAd...start} 原因时（由 {@link PlayletLockHooks} 转发），
- *       不带作品，只按“广告开始阻断”处理。</li>
- * </ol>
+ * <p>不同抖音版本的混淆程度不同（有的版本连 {@code VerticalViewPager.getCurrentItem/setCurrentItem}
+ * 都被混淆），因此所有名称都是可选的：
+ * <ul>
+ *   <li>触发点（任一存在即可）：A {@code InterceptMoveFrameLayout} 中带 {@code Aweme} 参数的方法；
+ *       B {@code SeriesVideoPlayDetailPageFragment.onAwemeChange(Aweme)}；C 分页器停用方法收到
+ *       {@code PlayletAd...: start} 原因时（由 {@link PlayletLockHooks} 转发，不带作品）。</li>
+ *   <li>翻页：有 {@code setCurrentItem(int, boolean)} 与 {@code getCurrentItem()} 就直接翻页，
+ *       否则对分页器注入一次合成上滑（分页器停用已被 {@link PlayletLockHooks} 解除）。</li>
+ *   <li>往回滑判断：看用户在短剧页最后一次竖向滑动的方向（触摸经
+ *       {@code InterceptMoveFrameLayout} 转发进来），不依赖页码。</li>
+ * </ul>
  *
- * <p>受模块总开关与内容过滤“跳过广告”控制；用户往回滑到广告时不跳，以便仍能滑回上一集。
- * 同一分页器同一位置只处理一次。跳过结果以 Toast 提示。
+ * <p>受模块总开关与内容过滤“跳过广告”控制；同一分页器同时只处理一次。跳过结果以 Toast 提示。
  */
 final class PlayletAdSkipper {
     private static final String LAYOUT_CLASS =
@@ -48,15 +50,16 @@ final class PlayletAdSkipper {
     private static final long FIRST_ATTEMPT_DELAY_MS = 350L;
     private static final long RETRY_DELAY_MS = 500L;
     private static final int MAX_ATTEMPTS = 8;
-    private static final long VERIFY_DELAY_MS = 700L;
+    private static final long VERIFY_DELAY_MS = 1_000L;
+    /** 跳过后这段时间内忽略同一分页器的新触发，防止迟到的触发点再翻一页。 */
+    private static final long SKIP_COOLDOWN_MS = 2_500L;
+    /** 用户往回滑后这段时间内到达的广告不跳。 */
+    private static final long BACK_SWIPE_WINDOW_MS = 3_000L;
+    private static final float SWIPE_THRESHOLD_DP = 48f;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    /** 每个分页器上一次切换到的位置，用来判断用户是不是往回滑。只在主线程访问。 */
-    private static final Map<View, Integer> LAST_POSITION = new WeakHashMap<>();
-    /** 每个分页器最近一次“往回滑”到达的位置，触发点 C 晚于 A/B 到达时据此判断方向。只在主线程访问。 */
-    private static final Map<View, Integer> BACK_AT = new WeakHashMap<>();
-    /** 正在处理的“分页器#位置”，避免多个触发点重复翻页；处理结束即移除。只在主线程访问。 */
-    private static final Set<String> PENDING = new HashSet<>();
+    /** 分页器状态。只在主线程访问。 */
+    private static final Map<View, PagerState> STATES = new WeakHashMap<>();
     private static final Map<Class<?>, Field> PAGER_FIELDS = new WeakHashMap<>();
     private static final AtomicBoolean STATUS_SHOWN = new AtomicBoolean();
 
@@ -69,16 +72,31 @@ final class PlayletAdSkipper {
     private static Field awemeRawAd;
     private static Field playletInfoField;
     private static volatile boolean installed;
+    private static volatile boolean itemSignals;
     private static volatile String status = "未安装";
 
+    /** 用户在短剧页最后一次竖向滑动。只在主线程访问。 */
+    private static float touchDownY;
+    private static long lastBackSwipeAt;
+    private static long lastForwardSwipeAt;
+
     private PlayletAdSkipper() {}
+
+    private static final class PagerState {
+        /** A/B 触发点报告的作品切换次数，用于判断是否已离开广告。 */
+        int generation;
+        /** 安排跳过时广告所在的切换次数；处理中又报告同一广告时更新。 */
+        int expectedGeneration;
+        boolean pending;
+        long lastSkipAt;
+    }
 
     static void install(DouyinModule module, ClassLoader loader) throws Exception {
         try {
             pagerClass = Class.forName(PAGER_CLASS, false, loader);
             Class<?> awemeClass = Class.forName(AWEME_CLASS, false, loader);
-            getCurrentItem = findMethod(pagerClass, "getCurrentItem");
-            setCurrentItem = findMethod(pagerClass, "setCurrentItem", int.class, boolean.class);
+            getCurrentItem = findMethodOrNull(pagerClass, "getCurrentItem");
+            setCurrentItem = findMethodOrNull(pagerClass, "setCurrentItem", int.class, boolean.class);
             awemeGetAd = findMethodOrNull(awemeClass, "getAd");
             awemeIsAd = findFieldOrNull(awemeClass, "isAd");
             awemeRawAd = findFieldOrNull(awemeClass, "awemeRawAd");
@@ -89,13 +107,19 @@ final class PlayletAdSkipper {
 
             int layoutHooks = hookLayoutBinders(module, loader, awemeClass);
             int fragmentHooks = hookFragmentAwemeChange(module, loader, awemeClass);
+            itemSignals = layoutHooks + fragmentHooks > 0;
             installed = true;
-            status = "就绪(A" + layoutHooks + " B" + fragmentHooks + " C)";
+            status = "就绪(A" + layoutHooks + " B" + fragmentHooks + " C "
+                    + (canPageDirectly() ? "直接翻页" : "模拟上滑") + ")";
             module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skip " + status);
         } catch (Exception error) {
             status = "安装失败(" + describe(error) + ")";
             throw error;
         }
+    }
+
+    private static boolean canPageDirectly() {
+        return getCurrentItem != null && setCurrentItem != null;
     }
 
     private static int hookLayoutBinders(DouyinModule module, ClassLoader loader,
@@ -167,22 +191,36 @@ final class PlayletAdSkipper {
         return hooked;
     }
 
+    /** 由短剧页触摸拦截钩子转发用户触摸，记录最后一次竖向滑动方向。在主线程调用。 */
+    static void onUserTouch(View view, MotionEvent event) {
+        if (event == null || view == null) {
+            return;
+        }
+        try {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchDownY = event.getRawY();
+            } else if (action == MotionEvent.ACTION_UP) {
+                float density = view.getResources().getDisplayMetrics().density;
+                float dy = event.getRawY() - touchDownY;
+                long now = SystemClock.uptimeMillis();
+                if (dy > SWIPE_THRESHOLD_DP * density) {
+                    lastBackSwipeAt = now;
+                } else if (dy < -SWIPE_THRESHOLD_DP * density) {
+                    lastForwardSwipeAt = now;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 只是方向记录；失败不能影响触摸分发，否则框架会退回原拦截逻辑。
+        }
+    }
+
     /** 触发点 C：分页器停用方法收到短剧广告“开始阻断”的原因。可在任意线程调用。 */
     static void onAdLockStart(DouyinModule module, Object pager) {
         if (!installed || !(pager instanceof View view)) {
             return;
         }
-        MAIN.post(() -> {
-            int position = currentItem(view);
-            Integer previous = LAST_POSITION.get(view);
-            Integer backAt = BACK_AT.get(view);
-            if (position < 0
-                    || (previous != null && position < previous)
-                    || (backAt != null && backAt == position)) {
-                return;
-            }
-            schedule(module, view, null, position, "C");
-        });
+        MAIN.post(() -> schedule(module, view, null, "C"));
     }
 
     /** 进程启动后的第一个 Activity 显示一次安装结果。 */
@@ -201,76 +239,127 @@ final class PlayletAdSkipper {
             }
             return;
         }
-        int position = currentItem(pager);
-        Integer previous = LAST_POSITION.put(pager, position);
-        if (previous != null && position < previous) {
-            BACK_AT.put(pager, position);
-        } else if (previous == null || position != previous) {
-            BACK_AT.remove(pager);
-        }
-        if (aweme == null || position < 0 || !isAd(aweme) || isForcePlayFinished(aweme)) {
+        PagerState state = state(pager);
+        state.generation++;
+        if (aweme == null || !isAd(aweme) || isForcePlayFinished(aweme)) {
             return;
         }
-        if (previous != null && position < previous) {
+        if (state.pending) {
+            // 触发点 C 可能先到：仍是同一则广告，更新预期，避免被当成已离开。
+            state.expectedGeneration = state.generation;
+            return;
+        }
+        schedule(module, pager, aweme, source);
+    }
+
+    private static void schedule(DouyinModule module, View pager, Object aweme, String source) {
+        if (!FeedContentTracker.skipAdsEnabled()) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (lastBackSwipeAt > lastForwardSwipeAt && now - lastBackSwipeAt < BACK_SWIPE_WINDOW_MS) {
             module.log(Log.INFO, DouyinModule.TAG,
                     "playlet ad reached by swiping back; not skipping");
             return;
         }
-        schedule(module, pager, aweme, position, source);
-    }
-
-    private static void schedule(DouyinModule module, View pager, Object aweme, int position,
-                                 String source) {
-        if (!FeedContentTracker.skipAdsEnabled()) {
+        PagerState state = state(pager);
+        if (state.pending || now - state.lastSkipAt < SKIP_COOLDOWN_MS) {
             return;
         }
-        String key = System.identityHashCode(pager) + "#" + position;
-        if (!PENDING.add(key)) {
-            return;
-        }
+        state.pending = true;
+        state.expectedGeneration = state.generation;
+        int position = currentItem(pager);
         module.log(Log.INFO, DouyinModule.TAG, "playlet ad at " + position
                 + " via " + source + "; scheduling auto skip");
-        MAIN.postDelayed(() -> attemptSkip(module, pager, aweme, position, key, 1),
+        MAIN.postDelayed(
+                () -> attemptSkip(module, pager, aweme, position, 1),
                 FIRST_ATTEMPT_DELAY_MS);
     }
 
     private static void attemptSkip(DouyinModule module, View pager, Object aweme,
-                                    int position, String key, int attempt) {
+                                    int position, int attempt) {
+        PagerState state = state(pager);
+        int generation = state.expectedGeneration;
         if (!pager.isAttachedToWindow()
-                || currentItem(pager) != position
+                || movedAway(pager, state, position, generation)
                 || (aweme != null && isForcePlayFinished(aweme))) {
             // 用户已自己滑走、页面已关闭或广告已看完，不再处理。
-            PENDING.remove(key);
+            state.pending = false;
             return;
         }
-        if (!ImmersiveUi.claimDirectSkip()) {
+
+        boolean started;
+        String failure = null;
+        if (canPageDirectly() && position >= 0) {
+            started = ImmersiveUi.claimDirectSkip();
+            if (started) {
+                try {
+                    setCurrentItem.invoke(pager, position + 1, true);
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    module.log(Log.WARN, DouyinModule.TAG, "playlet ad auto skip failed", error);
+                    failure = describe(error);
+                }
+            }
+        } else {
+            started = ImmersiveUi.swipePagerToNext(pager, "playlet ad");
+        }
+
+        if (failure != null) {
+            state.pending = false;
+            notice(pager.getContext(), "短剧广告自动跳过失败(" + failure + ")");
+            return;
+        }
+        if (!started) {
             if (attempt < MAX_ATTEMPTS) {
                 MAIN.postDelayed(
-                        () -> attemptSkip(module, pager, aweme, position, key, attempt + 1),
+                        () -> attemptSkip(module, pager, aweme, position, attempt + 1),
                         RETRY_DELAY_MS);
             } else {
-                PENDING.remove(key);
+                state.pending = false;
                 notice(pager.getContext(), "短剧广告自动跳过失败(一直有其他翻页)");
             }
             return;
         }
-        try {
-            setCurrentItem.invoke(pager, position + 1, true);
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            PENDING.remove(key);
-            module.log(Log.WARN, DouyinModule.TAG, "playlet ad auto skip failed", error);
-            notice(pager.getContext(), "短剧广告自动跳过失败(" + describe(error) + ")");
-            return;
-        }
+
+        state.lastSkipAt = SystemClock.uptimeMillis();
         MAIN.postDelayed(() -> {
-            PENDING.remove(key);
-            if (currentItem(pager) == position) {
-                notice(pager.getContext(), "短剧广告自动跳过失败(分页器没有移动)");
+            state.pending = false;
+            Boolean moved = verifyMoved(pager, state, position, generation);
+            if (Boolean.FALSE.equals(moved)) {
+                notice(pager.getContext(), "短剧广告自动跳过失败(没有翻到下一页)");
             } else {
-                module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skipped from " + position);
+                module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skipped, moved=" + moved);
                 notice(pager.getContext(), "已跳过短剧广告");
             }
         }, VERIFY_DELAY_MS);
+    }
+
+    /** 是否已离开安排跳过时的那一页。 */
+    private static boolean movedAway(View pager, PagerState state, int position, int generation) {
+        if (position >= 0 && getCurrentItem != null) {
+            return currentItem(pager) != position;
+        }
+        return state.generation != generation;
+    }
+
+    /** 翻页结果：true 已翻页，false 没翻，null 无法判断（没有页码也没有 A/B 触发点）。 */
+    private static Boolean verifyMoved(View pager, PagerState state, int position, int generation) {
+        if (position >= 0 && getCurrentItem != null) {
+            return currentItem(pager) != position;
+        }
+        if (itemSignals) {
+            return state.generation != generation;
+        }
+        return null;
+    }
+
+    private static PagerState state(View pager) {
+        PagerState state = STATES.get(pager);
+        if (state == null) {
+            state = new PagerState();
+            STATES.put(pager, state);
+        }
+        return state;
     }
 
     private static int awemeParamIndex(Method method, Class<?> awemeClass) {
@@ -344,6 +433,9 @@ final class PlayletAdSkipper {
     }
 
     private static int currentItem(View pager) {
+        if (getCurrentItem == null) {
+            return -1;
+        }
         try {
             Object value = getCurrentItem.invoke(pager);
             return value instanceof Integer number ? number : -1;
@@ -380,15 +472,6 @@ final class PlayletAdSkipper {
         } catch (ReflectiveOperationException | RuntimeException error) {
             return false;
         }
-    }
-
-    private static Method findMethod(Class<?> type, String name, Class<?>... params)
-            throws NoSuchMethodException {
-        Method method = findMethodOrNull(type, name, params);
-        if (method == null) {
-            throw new NoSuchMethodException(type.getSimpleName() + "." + name);
-        }
-        return method;
     }
 
     private static Method findMethodOrNull(Class<?> type, String name, Class<?>... params) {
