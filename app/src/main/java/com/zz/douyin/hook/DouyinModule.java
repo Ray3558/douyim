@@ -131,7 +131,6 @@ public final class DouyinModule extends XposedModule {
                 .intercept(chain -> {
                     Object result = chain.proceed();
                     ImmersiveUi.onActivityResumed((Activity) chain.getThisObject());
-                    PlayletLockHooks.onActivityResumed((Activity) chain.getThisObject());
                     return result;
                 });
 
@@ -155,7 +154,6 @@ public final class DouyinModule extends XposedModule {
                 .intercept(chain -> {
                     Object result = chain.proceed();
                     ImmersiveUi.onActivityResumed((Activity) chain.getArgs().get(0));
-                    PlayletLockHooks.onActivityResumed((Activity) chain.getArgs().get(0));
                     return result;
                 });
 
