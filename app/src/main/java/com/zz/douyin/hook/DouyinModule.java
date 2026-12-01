@@ -85,6 +85,8 @@ public final class DouyinModule extends XposedModule {
                     QualityHooks.install(this, param.getClassLoader(), preferences);
                 }
         );
+        installSubsystem("playlet ad lock",
+                () -> PlayletLockHooks.install(this, param.getClassLoader()));
         log(Log.INFO, TAG, "hook installation finished for " + param.getPackageName());
     }
 
