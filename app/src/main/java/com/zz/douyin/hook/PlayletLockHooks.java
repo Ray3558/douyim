@@ -1,8 +1,13 @@
 package com.zz.douyin.hook;
 
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Toast;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -22,28 +27,49 @@ import io.github.libxposed.api.XposedInterface;
  *
  * <p>{@code LJJJJIZL} 是混淆名，仅在 39.9.0 确认过；{@code InterceptMoveFrameLayout}
  * 由布局文件引用，类名未混淆。
+ *
+ * <p>诊断：每次启动抖音时以 Toast 显示两个钩子的安装结果，钩子首次生效时也各提示一次，
+ * 方便在没有 adb 的情况下确认模块是否生效。
  */
 final class PlayletLockHooks {
     private static final String START_REASON = "PlayletAdBottomPresenter#handleBottomBar: start";
+    private static final String NOTICE_PREFIX = "抖仙人：";
+
+    private static final AtomicBoolean STATUS_SHOWN = new AtomicBoolean();
+    private static final AtomicBoolean PAGER_UNLOCK_REPORTED = new AtomicBoolean();
     private static final AtomicBoolean GUARD_HOOK_REPORTED = new AtomicBoolean();
+
+    private static volatile String pagerStatus = "未安装";
+    private static volatile String guardStatus = "未安装";
 
     private PlayletLockHooks() {}
 
     static void installPagerUnlock(DouyinModule module, ClassLoader loader) throws Exception {
-        Class<?> pager = Class.forName(
-                "com.ss.android.ugc.aweme.common.widget.VerticalViewPager", false, loader);
-        Method lock = pager.getDeclaredMethod("LJJJJIZL", String.class, boolean.class);
-        module.hook(lock)
-                .setId("douyin-playlet-ad-unlock")
-                .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> {
-                    Object reason = chain.getArgs().get(0);
-                    if (START_REASON.equals(reason) && Boolean.TRUE.equals(chain.getArgs().get(1))) {
-                        module.log(Log.INFO, DouyinModule.TAG, "playlet ad lock bypassed");
-                        return chain.proceed(new Object[]{reason, false});
-                    }
-                    return chain.proceed();
-                });
+        try {
+            Class<?> pager = Class.forName(
+                    "com.ss.android.ugc.aweme.common.widget.VerticalViewPager", false, loader);
+            Method lock = pager.getDeclaredMethod("LJJJJIZL", String.class, boolean.class);
+            module.hook(lock)
+                    .setId("douyin-playlet-ad-unlock")
+                    .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object reason = chain.getArgs().get(0);
+                        if (START_REASON.equals(reason)
+                                && Boolean.TRUE.equals(chain.getArgs().get(1))) {
+                            module.log(Log.INFO, DouyinModule.TAG, "playlet ad lock bypassed");
+                            if (PAGER_UNLOCK_REPORTED.compareAndSet(false, true)) {
+                                notice(((View) chain.getThisObject()).getContext(),
+                                        "已解除短剧广告分页锁");
+                            }
+                            return chain.proceed(new Object[]{reason, false});
+                        }
+                        return chain.proceed();
+                    });
+            pagerStatus = "已安装";
+        } catch (Exception error) {
+            pagerStatus = "失败(" + error.getClass().getSimpleName() + ")";
+            throw error;
+        }
     }
 
     /**
@@ -52,20 +78,44 @@ final class PlayletLockHooks {
      * 相当于把它当成普通 FrameLayout，不依赖任何混淆字段。
      */
     static void installSwipeGuardBypass(DouyinModule module, ClassLoader loader) throws Exception {
-        Class<?> layout = Class.forName(
-                "com.ss.android.ugc.aweme.playlet.pocket.InterceptMoveFrameLayout", false, loader);
-        Method dispatch = layout.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
-        XposedInterface.Invoker<?, Method> superDispatch = module.getInvoker(
-                ViewGroup.class.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class));
-        module.hook(dispatch)
-                .setId("douyin-playlet-swipe-guard-bypass")
-                .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> {
-                    if (GUARD_HOOK_REPORTED.compareAndSet(false, true)) {
-                        module.log(Log.INFO, DouyinModule.TAG, "playlet swipe guard hook active");
-                    }
-                    return superDispatch.invokeSpecial(
-                            chain.getThisObject(), chain.getArgs().get(0));
-                });
+        try {
+            Class<?> layout = Class.forName(
+                    "com.ss.android.ugc.aweme.playlet.pocket.InterceptMoveFrameLayout",
+                    false, loader);
+            Method dispatch = layout.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
+            XposedInterface.Invoker<?, Method> superDispatch = module.getInvoker(
+                    ViewGroup.class.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class));
+            module.hook(dispatch)
+                    .setId("douyin-playlet-swipe-guard-bypass")
+                    .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        View view = (View) chain.getThisObject();
+                        if (GUARD_HOOK_REPORTED.compareAndSet(false, true)) {
+                            module.log(Log.INFO, DouyinModule.TAG,
+                                    "playlet swipe guard hook active");
+                            notice(view.getContext(), "已接管短剧上滑拦截");
+                        }
+                        return superDispatch.invokeSpecial(view, chain.getArgs().get(0));
+                    });
+            guardStatus = "已安装";
+        } catch (Exception error) {
+            guardStatus = "失败(" + error.getClass().getSimpleName() + ")";
+            throw error;
+        }
+    }
+
+    /** 每次进程启动后的第一个 Activity 显示一次安装结果。 */
+    static void onActivityResumed(Context context) {
+        if (context == null || !STATUS_SHOWN.compareAndSet(false, true)) {
+            return;
+        }
+        notice(context, "短剧解锁 分页锁" + pagerStatus + "，上滑拦截" + guardStatus);
+    }
+
+    private static void notice(Context context, String text) {
+        Context app = context.getApplicationContext();
+        Context target = app != null ? app : context;
+        new Handler(Looper.getMainLooper()).post(() ->
+                Toast.makeText(target, NOTICE_PREFIX + text, Toast.LENGTH_LONG).show());
     }
 }
