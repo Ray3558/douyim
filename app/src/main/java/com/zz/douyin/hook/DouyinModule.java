@@ -89,6 +89,8 @@ public final class DouyinModule extends XposedModule {
                 () -> PlayletLockHooks.installPagerUnlock(this, param.getClassLoader()));
         installSubsystem("playlet ad swipe guard",
                 () -> PlayletLockHooks.installSwipeGuardBypass(this, param.getClassLoader()));
+        installSubsystem("playlet ad auto skip",
+                () -> PlayletAdSkipper.install(this, param.getClassLoader()));
         log(Log.INFO, TAG, "hook installation finished for " + param.getPackageName());
     }
 
@@ -131,6 +133,7 @@ public final class DouyinModule extends XposedModule {
                 .intercept(chain -> {
                     Object result = chain.proceed();
                     ImmersiveUi.onActivityResumed((Activity) chain.getThisObject());
+                    PlayletAdSkipper.onActivityResumed((Activity) chain.getThisObject());
                     return result;
                 });
 
@@ -154,6 +157,7 @@ public final class DouyinModule extends XposedModule {
                 .intercept(chain -> {
                     Object result = chain.proceed();
                     ImmersiveUi.onActivityResumed((Activity) chain.getArgs().get(0));
+                    PlayletAdSkipper.onActivityResumed((Activity) chain.getArgs().get(0));
                     return result;
                 });
 

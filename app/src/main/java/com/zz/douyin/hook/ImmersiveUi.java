@@ -1973,6 +1973,27 @@ final class ImmersiveUi {
         }
     }
 
+    /**
+     * 其他钩子要直接翻页（{@code setCurrentItem}）前在主线程调用。合成滑动进行中或 1.5 秒内
+     * 刚翻过页时返回 false，调用方稍后重试；返回 true 时按一次自动翻页登记，
+     * 让内容过滤暂不对当前位置再发起滑动，避免连跳两页。
+     */
+    static boolean claimDirectSkip() {
+        if (!moduleEnabled || swipeRunning) {
+            return false;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastSwipeAt < 1_500L || now - lastFilteredSwipeAt < 1_500L) {
+            return false;
+        }
+        lastSwipeAt = now;
+        lastFilteredSwipeAt = now;
+        PlaybackState.beginAutoSwitch();
+        PlaybackState.resetProgressAfterSwipe();
+        armContentFilter(700L);
+        return true;
+    }
+
     private static void armContentFilter(long delayMs) {
         long now = SystemClock.uptimeMillis();
         contentCheckNotBefore = now + delayMs;

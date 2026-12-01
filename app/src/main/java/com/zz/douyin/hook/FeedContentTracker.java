@@ -218,6 +218,11 @@ final class FeedContentTracker {
         }
     }
 
+    /** 内容过滤里“跳过广告”的当前设置。 */
+    static boolean skipAdsEnabled() {
+        return filterSettings.skipAds;
+    }
+
     private static synchronized void configurePreferences(
             SharedPreferences preferences
     ) {
