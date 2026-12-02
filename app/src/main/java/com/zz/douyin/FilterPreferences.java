@@ -22,6 +22,10 @@ public final class FilterPreferences {
     public static final String KEY_SHOW_DANMAKU = "show_danmaku";
     public static final String KEY_DOUBLE_TAP_COMMENTS = "double_tap_comments";
     public static final String KEY_VIDEO_QUALITY = "video_quality";
+    /** 视频播放结束（或循环回到开头）时自动滑到下一个。 */
+    public static final String KEY_AUTO_NEXT_ON_COMPLETE = "auto_next_on_complete";
+    /** 短剧页插播广告自动翻到下一集，独立于信息流的“广告”跳过。 */
+    public static final String KEY_PLAYLET_AUTO_SKIP = "playlet_auto_skip";
     /** 短剧广告自动跳过成功时提示。 */
     public static final String KEY_NOTIFY_PLAYLET_SKIP_SUCCESS = "notify_playlet_skip_success";
     /** 短剧广告自动跳过失败、或钩子安装失败时提示。 */
@@ -41,11 +45,21 @@ public final class FilterPreferences {
     public static final boolean DEFAULT_SKIP_VIDEOS = false;
     public static final boolean DEFAULT_SHOW_DANMAKU = false;
     public static final boolean DEFAULT_DOUBLE_TAP_COMMENTS = false;
+    public static final boolean DEFAULT_AUTO_NEXT_ON_COMPLETE = true;
+    public static final boolean DEFAULT_PLAYLET_AUTO_SKIP = true;
     public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_SUCCESS = false;
     public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_FAILURE = true;
     public static final boolean DEFAULT_NOTIFY_PLAYLET_STATUS = false;
 
     private FilterPreferences() {
+    }
+
+    public static boolean readAutoNextOnComplete(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_AUTO_NEXT_ON_COMPLETE, DEFAULT_AUTO_NEXT_ON_COMPLETE);
+    }
+
+    public static boolean readPlayletAutoSkip(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_PLAYLET_AUTO_SKIP, DEFAULT_PLAYLET_AUTO_SKIP);
     }
 
     public static boolean readNotifyPlayletSkipSuccess(SharedPreferences preferences) {

@@ -39,8 +39,9 @@ import com.zz.douyin.FilterPreferences;
  *       {@code InterceptMoveFrameLayout} 转发进来），不依赖页码。</li>
  * </ul>
  *
- * <p>受模块总开关与内容过滤“跳过广告”控制；同一分页器同时只处理一次。成功、失败与启动状态的
- * Toast 提示可在设置页分别开关（默认只提示失败）。
+ * <p>受模块总开关与设置页“自动跳过短剧广告”控制（独立于信息流的“广告”跳过）；
+ * 同一分页器同时只处理一次。成功、失败与启动状态的 Toast 提示可在设置页分别开关
+ * （默认只提示失败）。
  */
 final class PlayletAdSkipper {
     private static final String LAYOUT_CLASS =
@@ -275,7 +276,7 @@ final class PlayletAdSkipper {
     }
 
     private static void schedule(DouyinModule module, View pager, Object aweme, String source) {
-        if (!ImmersiveUi.isModuleEnabled() || !FeedContentTracker.skipAdsEnabled()) {
+        if (!ImmersiveUi.isModuleEnabled() || !FilterPreferences.readPlayletAutoSkip(preferences)) {
             return;
         }
         long now = SystemClock.uptimeMillis();

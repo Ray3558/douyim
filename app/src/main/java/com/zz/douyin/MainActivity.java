@@ -51,6 +51,8 @@ public final class MainActivity extends Activity
     private Switch skipVideos;
     private Switch showDanmaku;
     private Switch doubleTapComments;
+    private Switch autoNextOnComplete;
+    private Switch playletAutoSkip;
     private Switch notifyPlayletSuccess;
     private Switch notifyPlayletFailure;
     private Switch notifyPlayletStatus;
@@ -153,12 +155,19 @@ public final class MainActivity extends Activity
         typeCardParams.topMargin = dp(10);
         root.addView(typeCard, typeCardParams);
 
-        TextView playletHeader = sectionTitle("短剧广告提示");
+        TextView playletHeader = sectionTitle("短剧广告");
         LinearLayout.LayoutParams playletHeaderParams = matchWrap();
         playletHeaderParams.topMargin = dp(28);
         root.addView(playletHeader, playletHeaderParams);
 
         LinearLayout playletCard = card();
+        playletAutoSkip = addSwitch(
+                playletCard,
+                "自动跳过短剧广告",
+                "短剧插播广告倒计时期间自动翻到下一集；独立于上方的“广告”跳过",
+                FilterPreferences.KEY_PLAYLET_AUTO_SKIP
+        );
+        addDivider(playletCard);
         notifyPlayletSuccess = addSwitch(
                 playletCard,
                 "跳过成功提示",
@@ -192,6 +201,13 @@ public final class MainActivity extends Activity
         immersiveEnabled = addSwitch(playbackCard, "沉浸式播放",
                 "播放时隐藏界面，暂停时恢复；关闭后仍可使用过滤、双击拦截和下载",
                 FilterPreferences.KEY_IMMERSIVE_ENABLED);
+        addDivider(playbackCard);
+        autoNextOnComplete = addSwitch(
+                playbackCard,
+                "播完自动下一个",
+                "视频播放结束后自动滑到下一个；关闭后交给抖音原生处理（通常循环播放）",
+                FilterPreferences.KEY_AUTO_NEXT_ON_COMPLETE
+        );
         addDivider(playbackCard);
         showDanmaku = addSwitch(
                 playbackCard,
@@ -303,6 +319,8 @@ public final class MainActivity extends Activity
         doubleTapComments.setChecked(
                 FilterPreferences.readDoubleTapComments(preferences)
         );
+        autoNextOnComplete.setChecked(FilterPreferences.readAutoNextOnComplete(preferences));
+        playletAutoSkip.setChecked(FilterPreferences.readPlayletAutoSkip(preferences));
         notifyPlayletSuccess.setChecked(
                 FilterPreferences.readNotifyPlayletSkipSuccess(preferences)
         );
@@ -496,6 +514,8 @@ public final class MainActivity extends Activity
         skipVideos.setEnabled(enabled);
         showDanmaku.setEnabled(enabled);
         doubleTapComments.setEnabled(enabled);
+        autoNextOnComplete.setEnabled(enabled);
+        playletAutoSkip.setEnabled(enabled);
         notifyPlayletSuccess.setEnabled(enabled);
         notifyPlayletFailure.setEnabled(enabled);
         notifyPlayletStatus.setEnabled(enabled);

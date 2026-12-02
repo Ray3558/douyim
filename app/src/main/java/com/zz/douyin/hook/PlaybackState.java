@@ -158,6 +158,10 @@ final class PlaybackState {
             // the post, so the feed must stay on the image.
             return;
         }
+        if (!ImmersiveUi.isAutoNextOnComplete()) {
+            // “播完自动下一个”关闭：不记录为结束，交给抖音原生处理（通常循环播放）。
+            return;
+        }
         Object current = engine.get();
         if (player == null || (current != null && player != current)) {
             return;
@@ -408,7 +412,10 @@ final class PlaybackState {
             boolean loopBoundary =
                     isCompletedLoopBoundary(lastPosition, position, duration);
             long now = SystemClock.uptimeMillis();
+            // “播完自动下一个”关闭时不消费循环边界，照常更新跟踪状态，
+            // 以免重新打开后用过期的位置误判。
             if (completionArmed
+                    && ImmersiveUi.isAutoNextOnComplete()
                     && now - lastAutoAdvanceAt > 1_500L
                     && loopBoundary) {
                 completionArmed = false;

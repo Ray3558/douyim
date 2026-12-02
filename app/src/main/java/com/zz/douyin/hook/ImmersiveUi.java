@@ -56,6 +56,9 @@ final class ImmersiveUi {
     private static volatile boolean moduleEnabled = true;
     private static volatile boolean blockDoubleTap;
     private static volatile boolean immersiveEnabled = true;
+    /** 设置页“播完自动下一个”；关闭后视频结束交给抖音原生处理。 */
+    private static volatile boolean autoNextOnComplete =
+            com.zz.douyin.FilterPreferences.DEFAULT_AUTO_NEXT_ON_COMPLETE;
     private static SharedPreferences immersivePreferences;
     private static final SharedPreferences.OnSharedPreferenceChangeListener
             PREFERENCE_LISTENER = (preferences, key) -> {
@@ -292,6 +295,8 @@ final class ImmersiveUi {
         showDanmaku = com.zz.douyin.FilterPreferences.readShowDanmaku(preferences);
         openCommentsOnDoubleTap =
                 com.zz.douyin.FilterPreferences.readDoubleTapComments(preferences);
+        autoNextOnComplete =
+                com.zz.douyin.FilterPreferences.readAutoNextOnComplete(preferences);
         MAIN.post(() -> {
             if (changed) {
                 touchGestureToken++;
@@ -1994,6 +1999,10 @@ final class ImmersiveUi {
      * 刚翻过页时返回 false，调用方稍后重试；返回 true 时按一次自动翻页登记，
      * 让内容过滤暂不对当前位置再发起滑动，避免连跳两页。
      */
+    static boolean isAutoNextOnComplete() {
+        return autoNextOnComplete;
+    }
+
     static boolean claimDirectSkip() {
         if (!moduleEnabled || swipeRunning) {
             return false;
