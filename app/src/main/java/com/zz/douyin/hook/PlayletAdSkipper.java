@@ -296,7 +296,11 @@ final class PlayletAdSkipper {
 
         boolean started;
         String failure = null;
-        if (canPageDirectly() && position >= 0) {
+        boolean direct = canPageDirectly() && position >= 0;
+        String mode = direct
+                ? (setCurrentItem != null ? "直接翻页" : "直接翻页·单参数")
+                : "模拟上滑";
+        if (direct) {
             started = ImmersiveUi.claimDirectSkip();
             if (started) {
                 try {
@@ -336,10 +340,13 @@ final class PlayletAdSkipper {
             state.pending = false;
             Boolean moved = verifyMoved(pager, state, position, generation);
             if (Boolean.FALSE.equals(moved)) {
-                notice(pager.getContext(), "短剧广告自动跳过失败(没有翻到下一页)");
+                module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skip did not move, mode="
+                        + mode);
+                notice(pager.getContext(), "短剧广告自动跳过失败(" + mode + "没有翻到下一页)");
             } else {
-                module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skipped, moved=" + moved);
-                notice(pager.getContext(), "已跳过短剧广告");
+                module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skipped, mode=" + mode
+                        + ", moved=" + moved);
+                notice(pager.getContext(), "已跳过短剧广告(" + mode + ")");
             }
         }, VERIFY_DELAY_MS);
     }
