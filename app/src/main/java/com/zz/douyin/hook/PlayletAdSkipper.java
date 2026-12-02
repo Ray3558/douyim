@@ -1,6 +1,7 @@
 package com.zz.douyin.hook;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -16,6 +17,8 @@ import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.zz.douyin.FilterPreferences;
 
 /**
  * 短剧页插播广告自动跳过。
@@ -36,7 +39,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       {@code InterceptMoveFrameLayout} 转发进来），不依赖页码。</li>
  * </ul>
  *
- * <p>受模块总开关与内容过滤“跳过广告”控制；同一分页器同时只处理一次。跳过结果以 Toast 提示。
+ * <p>受模块总开关与内容过滤“跳过广告”控制；同一分页器同时只处理一次。成功、失败与启动状态的
+ * Toast 提示可在设置页分别开关（默认只提示失败）。
  */
 final class PlayletAdSkipper {
     private static final String LAYOUT_CLASS =
@@ -77,6 +81,7 @@ final class PlayletAdSkipper {
     private static volatile boolean installed;
     private static volatile boolean itemSignals;
     private static volatile String status = "未安装";
+    private static volatile SharedPreferences preferences;
 
     /** 用户在短剧页最后一次竖向滑动。只在主线程访问。 */
     private static float touchDownY;
@@ -94,7 +99,9 @@ final class PlayletAdSkipper {
         long lastSkipAt;
     }
 
-    static void install(DouyinModule module, ClassLoader loader) throws Exception {
+    static void install(DouyinModule module, ClassLoader loader, SharedPreferences settings)
+            throws Exception {
+        preferences = settings;
         try {
             pagerClass = Class.forName(PAGER_CLASS, false, loader);
             Class<?> awemeClass = Class.forName(AWEME_CLASS, false, loader);
@@ -234,14 +241,23 @@ final class PlayletAdSkipper {
         if (context == null || !STATUS_SHOWN.compareAndSet(false, true)) {
             return;
         }
-        notice(context, "短剧广告自动跳过" + status);
+        if (installed) {
+            if (FilterPreferences.readNotifyPlayletStatus(preferences)) {
+                notice(context, "短剧广告自动跳过" + status);
+            }
+        } else {
+            failure(context, "短剧广告自动跳过" + status);
+        }
     }
 
     private static void onItemChanged(DouyinModule module, View pager, Object aweme,
                                       String source) {
+        if (!ImmersiveUi.isModuleEnabled()) {
+            return;
+        }
         if (pager == null) {
             if (aweme != null && isAd(aweme)) {
-                notice(null, "短剧广告自动跳过失败(" + source + "找不到分页器)");
+                failure(null, "短剧广告自动跳过失败(" + source + "找不到分页器)");
             }
             return;
         }
@@ -259,7 +275,7 @@ final class PlayletAdSkipper {
     }
 
     private static void schedule(DouyinModule module, View pager, Object aweme, String source) {
-        if (!FeedContentTracker.skipAdsEnabled()) {
+        if (!ImmersiveUi.isModuleEnabled() || !FeedContentTracker.skipAdsEnabled()) {
             return;
         }
         long now = SystemClock.uptimeMillis();
@@ -295,7 +311,7 @@ final class PlayletAdSkipper {
         }
 
         boolean started;
-        String failure = null;
+        String failureReason = null;
         boolean direct = canPageDirectly() && position >= 0;
         String mode = direct
                 ? (setCurrentItem != null ? "直接翻页" : "直接翻页·单参数")
@@ -311,16 +327,16 @@ final class PlayletAdSkipper {
                     }
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     module.log(Log.WARN, DouyinModule.TAG, "playlet ad auto skip failed", error);
-                    failure = describe(error);
+                    failureReason = describe(error);
                 }
             }
         } else {
             started = ImmersiveUi.swipePagerToNext(pager, "playlet ad");
         }
 
-        if (failure != null) {
+        if (failureReason != null) {
             state.pending = false;
-            notice(pager.getContext(), "短剧广告自动跳过失败(" + failure + ")");
+            failure(pager.getContext(), "短剧广告自动跳过失败(" + failureReason + ")");
             return;
         }
         if (!started) {
@@ -330,7 +346,7 @@ final class PlayletAdSkipper {
                         RETRY_DELAY_MS);
             } else {
                 state.pending = false;
-                notice(pager.getContext(), "短剧广告自动跳过失败(一直有其他翻页)");
+                failure(pager.getContext(), "短剧广告自动跳过失败(一直有其他翻页)");
             }
             return;
         }
@@ -342,11 +358,13 @@ final class PlayletAdSkipper {
             if (Boolean.FALSE.equals(moved)) {
                 module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skip did not move, mode="
                         + mode);
-                notice(pager.getContext(), "短剧广告自动跳过失败(" + mode + "没有翻到下一页)");
+                failure(pager.getContext(), "短剧广告自动跳过失败(" + mode + "没有翻到下一页)");
             } else {
                 module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skipped, mode=" + mode
                         + ", moved=" + moved);
-                notice(pager.getContext(), "已跳过短剧广告(" + mode + ")");
+                if (FilterPreferences.readNotifyPlayletSkipSuccess(preferences)) {
+                    notice(pager.getContext(), "已跳过短剧广告(" + mode + ")");
+                }
             }
         }, VERIFY_DELAY_MS);
     }
@@ -525,6 +543,13 @@ final class PlayletAdSkipper {
         String message = cause.getMessage();
         return cause.getClass().getSimpleName()
                 + (message == null || message.isEmpty() ? "" : ": " + message);
+    }
+
+    /** 失败类提示，受设置页“跳过失败提示”控制。 */
+    private static void failure(Context context, String text) {
+        if (FilterPreferences.readNotifyPlayletSkipFailure(preferences)) {
+            notice(context, text);
+        }
     }
 
     private static void notice(Context context, String text) {

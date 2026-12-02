@@ -22,6 +22,12 @@ public final class FilterPreferences {
     public static final String KEY_SHOW_DANMAKU = "show_danmaku";
     public static final String KEY_DOUBLE_TAP_COMMENTS = "double_tap_comments";
     public static final String KEY_VIDEO_QUALITY = "video_quality";
+    /** 短剧广告自动跳过成功时提示。 */
+    public static final String KEY_NOTIFY_PLAYLET_SKIP_SUCCESS = "notify_playlet_skip_success";
+    /** 短剧广告自动跳过失败、或钩子安装失败时提示。 */
+    public static final String KEY_NOTIFY_PLAYLET_SKIP_FAILURE = "notify_playlet_skip_failure";
+    /** 每次启动抖音时提示短剧广告自动跳过的就绪状态。 */
+    public static final String KEY_NOTIFY_PLAYLET_STATUS = "notify_playlet_status";
 
     /** 清晰度选项：跟随抖音自动调整。 */
     public static final String QUALITY_AUTO = "auto";
@@ -35,8 +41,37 @@ public final class FilterPreferences {
     public static final boolean DEFAULT_SKIP_VIDEOS = false;
     public static final boolean DEFAULT_SHOW_DANMAKU = false;
     public static final boolean DEFAULT_DOUBLE_TAP_COMMENTS = false;
+    public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_SUCCESS = false;
+    public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_FAILURE = true;
+    public static final boolean DEFAULT_NOTIFY_PLAYLET_STATUS = false;
 
     private FilterPreferences() {
+    }
+
+    public static boolean readNotifyPlayletSkipSuccess(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_NOTIFY_PLAYLET_SKIP_SUCCESS,
+                DEFAULT_NOTIFY_PLAYLET_SKIP_SUCCESS);
+    }
+
+    public static boolean readNotifyPlayletSkipFailure(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_NOTIFY_PLAYLET_SKIP_FAILURE,
+                DEFAULT_NOTIFY_PLAYLET_SKIP_FAILURE);
+    }
+
+    public static boolean readNotifyPlayletStatus(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_NOTIFY_PLAYLET_STATUS, DEFAULT_NOTIFY_PLAYLET_STATUS);
+    }
+
+    private static boolean readBoolean(SharedPreferences preferences, String key, boolean fallback) {
+        if (preferences == null) {
+            return fallback;
+        }
+        try {
+            return preferences.getBoolean(key, fallback);
+        } catch (RuntimeException error) {
+            // 远程偏好的服务连接断开时退回默认值。
+            return fallback;
+        }
     }
 
     public static boolean readModuleEnabled(SharedPreferences preferences) {

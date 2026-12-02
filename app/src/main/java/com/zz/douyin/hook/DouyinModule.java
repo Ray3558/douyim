@@ -90,7 +90,8 @@ public final class DouyinModule extends XposedModule {
         installSubsystem("playlet ad swipe guard",
                 () -> PlayletLockHooks.installSwipeGuardBypass(this, param.getClassLoader()));
         installSubsystem("playlet ad auto skip",
-                () -> PlayletAdSkipper.install(this, param.getClassLoader()));
+                () -> PlayletAdSkipper.install(this, param.getClassLoader(),
+                        getRemotePreferences(com.zz.douyin.FilterPreferences.NAME)));
         log(Log.INFO, TAG, "hook installation finished for " + param.getPackageName());
     }
 

@@ -79,6 +79,9 @@ final class PlayletLockHooks {
                 .setId("douyin-playlet-ad-unlock-" + method.getName())
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
+                    if (!ImmersiveUi.isModuleEnabled()) {
+                        return chain.proceed();
+                    }
                     Object reason = chain.getArgs().get(0);
                     if (isAdLockStart(reason)) {
                         // 实验组这里传 false，但同样代表广告开始阻断，转给自动跳过。
@@ -99,7 +102,9 @@ final class PlayletLockHooks {
                 .setId("douyin-playlet-ad-unlock-disable-scroll")
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
-                    if (Boolean.TRUE.equals(chain.getArgs().get(0)) && calledFromPlayletAd()) {
+                    if (ImmersiveUi.isModuleEnabled()
+                            && Boolean.TRUE.equals(chain.getArgs().get(0))
+                            && calledFromPlayletAd()) {
                         module.log(Log.INFO, DouyinModule.TAG,
                                 "playlet ad lock bypassed: setDisableScroll");
                         return chain.proceed(new Object[]{false});
@@ -143,6 +148,10 @@ final class PlayletLockHooks {
                 .setId("douyin-playlet-swipe-guard-bypass")
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
+                    if (!ImmersiveUi.isModuleEnabled()) {
+                        // 总开关关闭时恢复抖音原有的上滑拦截。
+                        return chain.proceed();
+                    }
                     View view = (View) chain.getThisObject();
                     if (GUARD_HOOK_REPORTED.compareAndSet(false, true)) {
                         module.log(Log.INFO, DouyinModule.TAG, "playlet swipe guard hook active");

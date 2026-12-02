@@ -51,6 +51,9 @@ public final class MainActivity extends Activity
     private Switch skipVideos;
     private Switch showDanmaku;
     private Switch doubleTapComments;
+    private Switch notifyPlayletSuccess;
+    private Switch notifyPlayletFailure;
+    private Switch notifyPlayletStatus;
     private final List<Button> qualityChips = new ArrayList<>();
     private EditText keywordInput;
     private Button saveKeywords;
@@ -149,6 +152,36 @@ public final class MainActivity extends Activity
         LinearLayout.LayoutParams typeCardParams = matchWrap();
         typeCardParams.topMargin = dp(10);
         root.addView(typeCard, typeCardParams);
+
+        TextView playletHeader = sectionTitle("短剧广告提示");
+        LinearLayout.LayoutParams playletHeaderParams = matchWrap();
+        playletHeaderParams.topMargin = dp(28);
+        root.addView(playletHeader, playletHeaderParams);
+
+        LinearLayout playletCard = card();
+        notifyPlayletSuccess = addSwitch(
+                playletCard,
+                "跳过成功提示",
+                "短剧插播广告被自动跳过时提示，并注明翻页方式",
+                FilterPreferences.KEY_NOTIFY_PLAYLET_SKIP_SUCCESS
+        );
+        addDivider(playletCard);
+        notifyPlayletFailure = addSwitch(
+                playletCard,
+                "跳过失败提示",
+                "自动跳过失败或在抖音中安装失败时提示原因，便于排查",
+                FilterPreferences.KEY_NOTIFY_PLAYLET_SKIP_FAILURE
+        );
+        addDivider(playletCard);
+        notifyPlayletStatus = addSwitch(
+                playletCard,
+                "启动状态提示",
+                "每次打开抖音时提示一次自动跳过是否就绪及使用的翻页方式",
+                FilterPreferences.KEY_NOTIFY_PLAYLET_STATUS
+        );
+        LinearLayout.LayoutParams playletCardParams = matchWrap();
+        playletCardParams.topMargin = dp(10);
+        root.addView(playletCard, playletCardParams);
 
         TextView playbackHeader = sectionTitle("播放设置");
         LinearLayout.LayoutParams playbackHeaderParams = matchWrap();
@@ -270,6 +303,13 @@ public final class MainActivity extends Activity
         doubleTapComments.setChecked(
                 FilterPreferences.readDoubleTapComments(preferences)
         );
+        notifyPlayletSuccess.setChecked(
+                FilterPreferences.readNotifyPlayletSkipSuccess(preferences)
+        );
+        notifyPlayletFailure.setChecked(
+                FilterPreferences.readNotifyPlayletSkipFailure(preferences)
+        );
+        notifyPlayletStatus.setChecked(FilterPreferences.readNotifyPlayletStatus(preferences));
         refreshQualityChips(FilterPreferences.readVideoQuality(preferences));
         keywordInput.setText(values.keywordText);
         keywordInput.setSelection(keywordInput.length());
@@ -456,6 +496,9 @@ public final class MainActivity extends Activity
         skipVideos.setEnabled(enabled);
         showDanmaku.setEnabled(enabled);
         doubleTapComments.setEnabled(enabled);
+        notifyPlayletSuccess.setEnabled(enabled);
+        notifyPlayletFailure.setEnabled(enabled);
+        notifyPlayletStatus.setEnabled(enabled);
         for (Button chip : qualityChips) {
             chip.setEnabled(enabled);
             chip.setAlpha(enabled ? 1f : 0.45f);
