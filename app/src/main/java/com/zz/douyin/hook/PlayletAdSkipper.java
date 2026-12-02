@@ -29,8 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>触发点（任一存在即可）：A {@code InterceptMoveFrameLayout} 中带 {@code Aweme} 参数的方法；
  *       B {@code SeriesVideoPlayDetailPageFragment.onAwemeChange(Aweme)}；C 分页器停用方法收到
  *       {@code PlayletAd...: start} 原因时（由 {@link PlayletLockHooks} 转发，不带作品）。</li>
- *   <li>翻页：有 {@code setCurrentItem(int, boolean)} 与 {@code getCurrentItem()} 就直接翻页，
- *       否则对分页器注入一次合成上滑（分页器停用已被 {@link PlayletLockHooks} 解除）。</li>
+ *   <li>翻页：有 {@code getCurrentItem()} 与 {@code setCurrentItem(int, boolean)} 就直接平滑翻页；
+ *       38.4.0 只剩 {@code setCurrentItem(int)}（排版完成后同样平滑滚动），也直接翻页；
+ *       都没有才对分页器注入一次合成上滑（分页器停用已被 {@link PlayletLockHooks} 解除）。</li>
  *   <li>往回滑判断：看用户在短剧页最后一次竖向滑动的方向（触摸经
  *       {@code InterceptMoveFrameLayout} 转发进来），不依赖页码。</li>
  * </ul>
@@ -67,6 +68,8 @@ final class PlayletAdSkipper {
     private static Class<?> fragmentClass;
     private static Method getCurrentItem;
     private static Method setCurrentItem;
+    /** 38.4.0 没有 {@code setCurrentItem(int, boolean)}，只有 {@code setCurrentItem(int)}。 */
+    private static Method setCurrentItemSingle;
     private static Method awemeGetAd;
     private static Field awemeIsAd;
     private static Field awemeRawAd;
@@ -97,6 +100,9 @@ final class PlayletAdSkipper {
             Class<?> awemeClass = Class.forName(AWEME_CLASS, false, loader);
             getCurrentItem = findMethodOrNull(pagerClass, "getCurrentItem");
             setCurrentItem = findMethodOrNull(pagerClass, "setCurrentItem", int.class, boolean.class);
+            if (setCurrentItem == null) {
+                setCurrentItemSingle = findMethodOrNull(pagerClass, "setCurrentItem", int.class);
+            }
             awemeGetAd = findMethodOrNull(awemeClass, "getAd");
             awemeIsAd = findFieldOrNull(awemeClass, "isAd");
             awemeRawAd = findFieldOrNull(awemeClass, "awemeRawAd");
@@ -119,7 +125,7 @@ final class PlayletAdSkipper {
     }
 
     private static boolean canPageDirectly() {
-        return getCurrentItem != null && setCurrentItem != null;
+        return getCurrentItem != null && (setCurrentItem != null || setCurrentItemSingle != null);
     }
 
     private static int hookLayoutBinders(DouyinModule module, ClassLoader loader,
@@ -294,7 +300,11 @@ final class PlayletAdSkipper {
             started = ImmersiveUi.claimDirectSkip();
             if (started) {
                 try {
-                    setCurrentItem.invoke(pager, position + 1, true);
+                    if (setCurrentItem != null) {
+                        setCurrentItem.invoke(pager, position + 1, true);
+                    } else {
+                        setCurrentItemSingle.invoke(pager, position + 1);
+                    }
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     module.log(Log.WARN, DouyinModule.TAG, "playlet ad auto skip failed", error);
                     failure = describe(error);
