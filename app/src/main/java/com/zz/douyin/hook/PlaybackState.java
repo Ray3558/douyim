@@ -47,6 +47,8 @@ final class PlaybackState {
     private static volatile long lastPosition;
     private static volatile boolean completionArmed = true;
     private static volatile long lastAutoAdvanceAt;
+    /** 最近一次播放结束（完成回调进入时或检测到循环边界）的时间，供合集连播拦截判断。 */
+    private static volatile long lastCompletionAt;
 
     private static volatile WeakReference<Object> errorPlayer = new WeakReference<>(null);
     private static volatile long errorAt;
@@ -376,6 +378,32 @@ final class PlaybackState {
         expectedVideoSwitchUntil = 0L;
     }
 
+    /**
+     * 播放器完成回调<em>进入时</em>调用（在抖音自己的回调逻辑之前），
+     * 让同步触发的连播翻页也能看到“刚播完”。
+     */
+    static void markCompletion() {
+        lastCompletionAt = SystemClock.uptimeMillis();
+    }
+
+    /** 当前视频刚播完（windowMs 内）或已播到最后一秒内。 */
+    static synchronized boolean isAtPlaybackEnd(long windowMs) {
+        if (SystemClock.uptimeMillis() - lastCompletionAt <= windowMs) {
+            return true;
+        }
+        Object player = resolveActiveEngine();
+        if (player == null) {
+            return false;
+        }
+        try {
+            long duration = invokeLong(player, "getDuration");
+            long position = invokeLong(player, "getCurrentPlaybackTime");
+            return duration >= 1_000L && position >= duration - 1_000L;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
     static synchronized boolean consumeLoopBoundary() {
         if (userPaused || photoContent) {
             return false;
@@ -412,6 +440,9 @@ final class PlaybackState {
             boolean loopBoundary =
                     isCompletedLoopBoundary(lastPosition, position, duration);
             long now = SystemClock.uptimeMillis();
+            if (loopBoundary) {
+                lastCompletionAt = now;
+            }
             // “播完自动下一个”关闭时不消费循环边界，照常更新跟踪状态，
             // 以免重新打开后用过期的位置误判。
             if (completionArmed

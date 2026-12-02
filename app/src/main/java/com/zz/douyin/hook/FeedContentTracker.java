@@ -240,6 +240,12 @@ final class FeedContentTracker {
     }
 
     static Snapshot current(View decor) {
+        Object aweme = currentAweme(decor);
+        return aweme == null ? null : snapshot(aweme, filterSettings);
+    }
+
+    /** 当前占据屏幕的作品原始对象（Aweme），找不到时为 null。 */
+    static Object currentAweme(View decor) {
         Class<?> expectedPanelClass = panelClass;
         Method currentMethod = getCurrentAweme;
         Field pagerField = viewPagerField;
@@ -313,7 +319,7 @@ final class FeedContentTracker {
         if (bestAweme == null) {
             bestAweme = resolveAwemeFromVisiblePager(decor, centerX, centerY);
         }
-        return bestAweme == null ? null : snapshot(bestAweme, filterSettings);
+        return bestAweme;
     }
 
     /** ViewPager of the feed panel that currently owns the screen, used for programmatic paging. */

@@ -110,6 +110,7 @@ final class PlayerHooks {
                 .setId("douyin-player-complete-" + method.toGenericString())
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
+                    PlaybackState.markCompletion();
                     Object result = chain.proceed();
                     PlaybackState.completed(chain.getThisObject());
                     return result;
@@ -172,6 +173,7 @@ final class PlayerHooks {
                 .setId("douyin-player-listener-complete-" + method.toGenericString())
                 .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
+                    PlaybackState.markCompletion();
                     Object result = chain.proceed();
                     Object owner = resolveCallbackOwner(chain.getArgs(), chain.getThisObject());
                     if (owner != null) {

@@ -24,6 +24,8 @@ public final class FilterPreferences {
     public static final String KEY_VIDEO_QUALITY = "video_quality";
     /** 视频播放结束（或循环回到开头）时自动滑到下一个。 */
     public static final String KEY_AUTO_NEXT_ON_COMPLETE = "auto_next_on_complete";
+    /** 合集视频播完后自动翻到下一集（抖音原生连播与模块的“播完自动下一个”）。 */
+    public static final String KEY_MIX_AUTO_NEXT = "mix_auto_next";
     /** 短剧页插播广告自动翻到下一集，独立于信息流的“广告”跳过。 */
     public static final String KEY_PLAYLET_AUTO_SKIP = "playlet_auto_skip";
     /** 短剧广告自动跳过成功时提示。 */
@@ -46,6 +48,7 @@ public final class FilterPreferences {
     public static final boolean DEFAULT_SHOW_DANMAKU = false;
     public static final boolean DEFAULT_DOUBLE_TAP_COMMENTS = false;
     public static final boolean DEFAULT_AUTO_NEXT_ON_COMPLETE = true;
+    public static final boolean DEFAULT_MIX_AUTO_NEXT = true;
     public static final boolean DEFAULT_PLAYLET_AUTO_SKIP = true;
     public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_SUCCESS = false;
     public static final boolean DEFAULT_NOTIFY_PLAYLET_SKIP_FAILURE = true;
@@ -56,6 +59,10 @@ public final class FilterPreferences {
 
     public static boolean readAutoNextOnComplete(SharedPreferences preferences) {
         return readBoolean(preferences, KEY_AUTO_NEXT_ON_COMPLETE, DEFAULT_AUTO_NEXT_ON_COMPLETE);
+    }
+
+    public static boolean readMixAutoNext(SharedPreferences preferences) {
+        return readBoolean(preferences, KEY_MIX_AUTO_NEXT, DEFAULT_MIX_AUTO_NEXT);
     }
 
     public static boolean readPlayletAutoSkip(SharedPreferences preferences) {

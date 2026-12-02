@@ -52,6 +52,7 @@ public final class MainActivity extends Activity
     private Switch showDanmaku;
     private Switch doubleTapComments;
     private Switch autoNextOnComplete;
+    private Switch mixAutoNext;
     private Switch playletAutoSkip;
     private Switch notifyPlayletSuccess;
     private Switch notifyPlayletFailure;
@@ -209,6 +210,13 @@ public final class MainActivity extends Activity
                 FilterPreferences.KEY_AUTO_NEXT_ON_COMPLETE
         );
         addDivider(playbackCard);
+        mixAutoNext = addSwitch(
+                playbackCard,
+                "合集自动下一集",
+                "合集视频播完后自动播放下一集；关闭后停在当前集，拦截抖音原生连播",
+                FilterPreferences.KEY_MIX_AUTO_NEXT
+        );
+        addDivider(playbackCard);
         showDanmaku = addSwitch(
                 playbackCard,
                 "播放弹幕",
@@ -320,6 +328,7 @@ public final class MainActivity extends Activity
                 FilterPreferences.readDoubleTapComments(preferences)
         );
         autoNextOnComplete.setChecked(FilterPreferences.readAutoNextOnComplete(preferences));
+        mixAutoNext.setChecked(FilterPreferences.readMixAutoNext(preferences));
         playletAutoSkip.setChecked(FilterPreferences.readPlayletAutoSkip(preferences));
         notifyPlayletSuccess.setChecked(
                 FilterPreferences.readNotifyPlayletSkipSuccess(preferences)
@@ -515,6 +524,7 @@ public final class MainActivity extends Activity
         showDanmaku.setEnabled(enabled);
         doubleTapComments.setEnabled(enabled);
         autoNextOnComplete.setEnabled(enabled);
+        mixAutoNext.setEnabled(enabled);
         playletAutoSkip.setEnabled(enabled);
         notifyPlayletSuccess.setEnabled(enabled);
         notifyPlayletFailure.setEnabled(enabled);

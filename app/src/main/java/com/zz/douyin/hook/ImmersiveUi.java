@@ -664,6 +664,10 @@ final class ImmersiveUi {
             if (decor == null) {
                 return;
             }
+            if (!"playback error".equals(reason) && MixAutoNextGuard.holdOnCompletion(decor)) {
+                // “合集自动下一集”关闭：合集视频播完停在当前集。
+                return;
+            }
             swipeToNext(decor, reason);
         });
     }
