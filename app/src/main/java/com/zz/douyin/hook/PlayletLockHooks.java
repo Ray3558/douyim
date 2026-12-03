@@ -183,6 +183,7 @@ final class PlayletLockHooks {
                                 && Boolean.TRUE.equals(chain.getArgs().get(0))) {
                             module.log(Log.INFO, DouyinModule.TAG,
                                     "playlet landscape ad lock bypassed: " + method.getName());
+                            PlayletAdSkipper.onLandscapeAdLock(module, chain.getThisObject());
                             return chain.proceed(new Object[]{false});
                         }
                         return chain.proceed();
@@ -223,7 +224,6 @@ final class PlayletLockHooks {
                         module.log(Log.INFO, DouyinModule.TAG, "playlet swipe guard hook active");
                     }
                     MotionEvent event = (MotionEvent) chain.getArgs().get(0);
-                    PlayletAdSkipper.onUserTouch(view, event);
                     return superDispatch.invokeSpecial(view, event);
                 });
     }

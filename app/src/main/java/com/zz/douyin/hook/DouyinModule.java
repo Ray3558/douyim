@@ -124,6 +124,7 @@ public final class DouyinModule extends XposedModule {
                 .intercept(chain -> {
                     Activity activity = (Activity) chain.getThisObject();
                     MotionEvent event = (MotionEvent) chain.getArgs().get(0);
+                    PlayletAdSkipper.onUserTouch(activity.getWindow().getDecorView(), event);
                     ImmersiveUi.beforeActivityTouch(activity, event);
                     Object result = chain.proceed();
                     ImmersiveUi.onActivityTouch(activity, event);

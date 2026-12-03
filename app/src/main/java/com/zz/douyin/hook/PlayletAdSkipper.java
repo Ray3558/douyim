@@ -8,12 +8,15 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.ViewGroup;
 import android.widget.Toast;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,8 +38,10 @@ import com.zz.douyin.FilterPreferences;
  *   <li>翻页：有 {@code getCurrentItem()} 与 {@code setCurrentItem(int, boolean)} 就直接平滑翻页；
  *       38.4.0 只剩 {@code setCurrentItem(int)}（排版完成后同样平滑滚动），也直接翻页；
  *       都没有才对分页器注入一次合成上滑（分页器停用已被 {@link PlayletLockHooks} 解除）。</li>
- *   <li>往回滑判断：看用户在短剧页最后一次竖向滑动的方向（触摸经
- *       {@code InterceptMoveFrameLayout} 转发进来），不依赖页码。</li>
+ *   <li>往回滑判断：看用户最后一次竖向滑动的方向（由 Activity 触摸钩子转发，直屏横屏通用），
+ *       不依赖页码。</li>
+ *   <li>横屏：触发自 {@code LandscapeAdInterceptMovePresenter} 的阻断设置方法（由
+ *       {@link PlayletLockHooks} 转发），翻页用 androidx {@code ViewPager2.setCurrentItem}。</li>
  * </ul>
  *
  * <p>受模块总开关与设置页“自动跳过短剧广告”控制（独立于信息流的“广告”跳过）；
@@ -51,6 +56,8 @@ final class PlayletAdSkipper {
     private static final String PAGER_CLASS =
             "com.ss.android.ugc.aweme.common.widget.VerticalViewPager";
     private static final String AWEME_CLASS = "com.ss.android.ugc.aweme.feed.model.Aweme";
+    /** 横屏短剧用 ViewPager2 翻页；androidx 公共 API 未混淆。 */
+    private static final String VIEW_PAGER2_CLASS = "androidx.viewpager2.widget.ViewPager2";
     private static final String NOTICE_PREFIX = "抖仙人：";
 
     private static final long FIRST_ATTEMPT_DELAY_MS = 350L;
@@ -75,6 +82,11 @@ final class PlayletAdSkipper {
     private static Method setCurrentItem;
     /** 38.4.0 没有 {@code setCurrentItem(int, boolean)}，只有 {@code setCurrentItem(int)}。 */
     private static Method setCurrentItemSingle;
+    private static Class<?> viewPager2Class;
+    private static Method pager2GetCurrentItem;
+    private static Method pager2SetCurrentItem;
+    /** 横屏 presenter 类上类型为 View 的字段，用来定位它所在的 ViewPager2。 */
+    private static final Map<Class<?>, Field[]> ANCHOR_FIELDS = new WeakHashMap<>();
     private static Method awemeGetAd;
     private static Field awemeIsAd;
     private static Field awemeRawAd;
@@ -119,12 +131,14 @@ final class PlayletAdSkipper {
                 throw new NoSuchMethodException("Aweme.getAd/isAd/awemeRawAd");
             }
 
+            resolveViewPager2(loader);
             int layoutHooks = hookLayoutBinders(module, loader, awemeClass);
             int fragmentHooks = hookFragmentAwemeChange(module, loader, awemeClass);
             itemSignals = layoutHooks + fragmentHooks > 0;
             installed = true;
             status = "就绪(A" + layoutHooks + " B" + fragmentHooks + " C "
-                    + (canPageDirectly() ? "直接翻页" : "模拟上滑") + ")";
+                    + (canPageDirectly() ? "直接翻页" : "模拟上滑")
+                    + " 横屏" + (pager2SetCurrentItem != null ? "可用" : "不可用") + ")";
             module.log(Log.INFO, DouyinModule.TAG, "playlet ad auto skip " + status);
         } catch (Exception error) {
             status = "安装失败(" + describe(error) + ")";
@@ -205,7 +219,159 @@ final class PlayletAdSkipper {
         return hooked;
     }
 
-    /** 由短剧页触摸拦截钩子转发用户触摸，记录最后一次竖向滑动方向。在主线程调用。 */
+    /**
+     * 横屏短剧：{@link PlayletLockHooks} 在 {@code LandscapeAdInterceptMovePresenter} 要开始阻断
+     * （参数为 true）时转发进来。presenter 绑定的整页 View 挂在横屏 ViewPager2 里，
+     * 往上找到它后直接 {@code setCurrentItem(当前 + 1, true)}，不受 {@code setUserInputEnabled} 影响。
+     */
+    static void onLandscapeAdLock(DouyinModule module, Object presenter) {
+        if (!installed || pager2SetCurrentItem == null || presenter == null) {
+            return;
+        }
+        MAIN.post(() -> {
+            View anchor = anchorView(presenter);
+            View pager = anchor == null ? null : findViewPager2(anchor);
+            if (pager == null) {
+                failure(anchor == null ? null : anchor.getContext(),
+                        "短剧广告自动跳过失败(横屏找不到翻页器)");
+                return;
+            }
+            if (!beginSkip(module, pager)) {
+                return;
+            }
+            int position = pager2CurrentItem(pager);
+            module.log(Log.INFO, DouyinModule.TAG, "playlet landscape ad at " + position
+                    + "; scheduling auto skip");
+            MAIN.postDelayed(() -> attemptLandscapeSkip(module, pager, position, 1),
+                    FIRST_ATTEMPT_DELAY_MS);
+        });
+    }
+
+    private static void attemptLandscapeSkip(DouyinModule module, View pager, int position,
+                                             int attempt) {
+        PagerState state = state(pager);
+        if (!pager.isAttachedToWindow() || position < 0 || pager2CurrentItem(pager) != position) {
+            state.pending = false;
+            return;
+        }
+        if (!ImmersiveUi.claimDirectSkip()) {
+            if (attempt < MAX_ATTEMPTS) {
+                MAIN.postDelayed(
+                        () -> attemptLandscapeSkip(module, pager, position, attempt + 1),
+                        RETRY_DELAY_MS);
+            } else {
+                state.pending = false;
+                failure(pager.getContext(), "短剧广告自动跳过失败(横屏一直有其他翻页)");
+            }
+            return;
+        }
+        try {
+            pager2SetCurrentItem.invoke(pager, position + 1, true);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            state.pending = false;
+            module.log(Log.WARN, DouyinModule.TAG, "playlet landscape auto skip failed", error);
+            failure(pager.getContext(), "短剧广告自动跳过失败(横屏 " + describe(error) + ")");
+            return;
+        }
+        state.lastSkipAt = SystemClock.uptimeMillis();
+        MAIN.postDelayed(() -> {
+            state.pending = false;
+            if (pager2CurrentItem(pager) == position) {
+                module.log(Log.INFO, DouyinModule.TAG, "playlet landscape auto skip did not move");
+                failure(pager.getContext(), "短剧广告自动跳过失败(横屏直接翻页没有翻到下一页)");
+            } else {
+                module.log(Log.INFO, DouyinModule.TAG,
+                        "playlet landscape ad auto skipped from " + position);
+                if (FilterPreferences.readNotifyPlayletSkipSuccess(preferences)) {
+                    notice(pager.getContext(), "已跳过短剧广告(横屏直接翻页)");
+                }
+            }
+        }, VERIFY_DELAY_MS);
+    }
+
+    private static void resolveViewPager2(ClassLoader loader) {
+        try {
+            viewPager2Class = Class.forName(VIEW_PAGER2_CLASS, false, loader);
+            pager2GetCurrentItem = viewPager2Class.getMethod("getCurrentItem");
+            pager2SetCurrentItem = viewPager2Class.getMethod("setCurrentItem",
+                    int.class, boolean.class);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            viewPager2Class = null;
+            pager2GetCurrentItem = null;
+            pager2SetCurrentItem = null;
+        }
+    }
+
+    /** presenter 上第一个已挂到窗口的 View 字段。 */
+    private static View anchorView(Object presenter) {
+        Field[] fields;
+        synchronized (ANCHOR_FIELDS) {
+            fields = ANCHOR_FIELDS.get(presenter.getClass());
+            if (fields == null) {
+                List<Field> found = new ArrayList<>();
+                for (Class<?> type = presenter.getClass(); type != null && type != Object.class;
+                     type = type.getSuperclass()) {
+                    for (Field field : type.getDeclaredFields()) {
+                        if (!Modifier.isStatic(field.getModifiers())
+                                && View.class.isAssignableFrom(field.getType())) {
+                            field.setAccessible(true);
+                            found.add(field);
+                        }
+                    }
+                }
+                fields = found.toArray(new Field[0]);
+                ANCHOR_FIELDS.put(presenter.getClass(), fields);
+            }
+        }
+        for (Field field : fields) {
+            try {
+                Object value = field.get(presenter);
+                if (value instanceof View view && view.isAttachedToWindow()) {
+                    return view;
+                }
+            } catch (IllegalAccessException | RuntimeException ignored) {
+                // 换下一个字段。
+            }
+        }
+        return null;
+    }
+
+    /** 先找最近的 ViewPager2 祖先；找不到再在整个窗口里找一个正在显示的。 */
+    private static View findViewPager2(View anchor) {
+        for (ViewParent parent = anchor.getParent(); parent != null;
+             parent = parent.getParent()) {
+            if (viewPager2Class.isInstance(parent)) {
+                return (View) parent;
+            }
+        }
+        return findShownViewPager2(anchor.getRootView());
+    }
+
+    private static View findShownViewPager2(View node) {
+        if (viewPager2Class.isInstance(node) && node.isShown()) {
+            return node;
+        }
+        if (node instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findShownViewPager2(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int pager2CurrentItem(View pager) {
+        try {
+            Object value = pager2GetCurrentItem.invoke(pager);
+            return value instanceof Integer number ? number : -1;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return -1;
+        }
+    }
+
+    /** 记录用户最后一次竖向滑动方向（由 Activity 触摸钩子转发，直屏横屏通用）。在主线程调用。 */
     static void onUserTouch(View view, MotionEvent event) {
         if (event == null || view == null) {
             return;
@@ -275,22 +441,33 @@ final class PlayletAdSkipper {
         schedule(module, pager, aweme, source);
     }
 
-    private static void schedule(DouyinModule module, View pager, Object aweme, String source) {
+    /**
+     * 直屏、横屏共用的前置判断：开关、往回滑、同一翻页器是否正在处理或刚跳过。
+     * 通过时把该翻页器标为处理中。主线程调用。
+     */
+    private static boolean beginSkip(DouyinModule module, View pager) {
         if (!ImmersiveUi.isModuleEnabled() || !FilterPreferences.readPlayletAutoSkip(preferences)) {
-            return;
+            return false;
         }
         long now = SystemClock.uptimeMillis();
         if (lastBackSwipeAt > lastForwardSwipeAt && now - lastBackSwipeAt < BACK_SWIPE_WINDOW_MS) {
             module.log(Log.INFO, DouyinModule.TAG,
                     "playlet ad reached by swiping back; not skipping");
-            return;
+            return false;
         }
         PagerState state = state(pager);
         if (state.pending || now - state.lastSkipAt < SKIP_COOLDOWN_MS) {
-            return;
+            return false;
         }
         state.pending = true;
         state.expectedGeneration = state.generation;
+        return true;
+    }
+
+    private static void schedule(DouyinModule module, View pager, Object aweme, String source) {
+        if (!beginSkip(module, pager)) {
+            return;
+        }
         int position = currentItem(pager);
         module.log(Log.INFO, DouyinModule.TAG, "playlet ad at " + position
                 + " via " + source + "; scheduling auto skip");
