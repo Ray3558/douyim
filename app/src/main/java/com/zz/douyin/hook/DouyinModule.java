@@ -89,6 +89,8 @@ public final class DouyinModule extends XposedModule {
                 () -> PlayletLockHooks.installPagerUnlock(this, param.getClassLoader()));
         installSubsystem("playlet ad swipe guard",
                 () -> PlayletLockHooks.installSwipeGuardBypass(this, param.getClassLoader()));
+        installSubsystem("playlet ad landscape unlock",
+                () -> PlayletLockHooks.installLandscapeUnlock(this, param.getClassLoader()));
         installSubsystem("mix auto next guard",
                 () -> MixAutoNextGuard.install(this, param.getClassLoader(),
                         getRemotePreferences(com.zz.douyin.FilterPreferences.NAME)));

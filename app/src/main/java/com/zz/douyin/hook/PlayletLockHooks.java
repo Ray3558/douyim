@@ -7,6 +7,8 @@ import android.view.ViewGroup;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedInterface;
@@ -33,6 +35,9 @@ import io.github.libxposed.api.XposedInterface;
 final class PlayletLockHooks {
     private static final String PAGER_CLASS =
             "com.ss.android.ugc.aweme.common.widget.VerticalViewPager";
+    /** 横屏短剧的插播广告阻断；类名未混淆。 */
+    private static final String LANDSCAPE_CLASS = "com.ss.android.ugc.aweme.longervideo.landscape"
+            + ".commerce.presenter.LandscapeAdInterceptMovePresenter";
     private static final String GUARD_CLASS =
             "com.ss.android.ugc.aweme.playlet.pocket.InterceptMoveFrameLayout";
     /** 广告阻断相关调用方的类名前缀（PlayletAdBottomPresenter、PlayletAdBottomBarPresenter 等）。 */
@@ -139,6 +144,67 @@ final class PlayletLockHooks {
      * {@code super.dispatchTouchEvent}。这里一律改走 {@code ViewGroup.dispatchTouchEvent}，
      * 相当于把它当成普通 FrameLayout，不依赖任何混淆字段。
      */
+    /**
+     * 横屏短剧：{@code LandscapeAdInterceptMovePresenter} 在广告倒计时期间用自己的
+     * {@code (boolean)} 设置方法（38.4.0 为 {@code LLLIIIL}）同时做两件事：置位标记让触摸监听
+     * 返回 true 吞掉整个手势（并提示“倒计时结束后即可滑动”），以及经 LiveData 调用
+     * {@code ViewPager2.setUserInputEnabled(false)}。把这个方法的参数改成 {@code false}，两层都不生效。
+     *
+     * <p>优先只挂该类自己新增的 {@code void (boolean)} 方法，避开覆写父类的回调
+     * （38.4.0 的 {@code LLLFF(boolean)} 是基类的可见性回调）；找不到时才退回全部此类方法。
+     */
+    static void installLandscapeUnlock(DouyinModule module, ClassLoader loader) throws Exception {
+        Class<?> presenter = Class.forName(LANDSCAPE_CLASS, false, loader);
+        List<Method> own = new ArrayList<>();
+        List<Method> all = new ArrayList<>();
+        for (Method method : presenter.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if (Modifier.isStatic(method.getModifiers())
+                    || method.getReturnType() != void.class
+                    || params.length != 1
+                    || params[0] != boolean.class) {
+                continue;
+            }
+            all.add(method);
+            if (!overridesSuperclass(presenter, method)) {
+                own.add(method);
+            }
+        }
+        List<Method> targets = own.isEmpty() ? all : own;
+        if (targets.isEmpty()) {
+            throw new NoSuchMethodException("LandscapeAdInterceptMovePresenter (boolean)");
+        }
+        for (Method method : targets) {
+            module.hook(method)
+                    .setId("douyin-playlet-landscape-unlock-" + method.getName())
+                    .setExceptionMode(DouyinModule.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        if (ImmersiveUi.isModuleEnabled()
+                                && Boolean.TRUE.equals(chain.getArgs().get(0))) {
+                            module.log(Log.INFO, DouyinModule.TAG,
+                                    "playlet landscape ad lock bypassed: " + method.getName());
+                            return chain.proceed(new Object[]{false});
+                        }
+                        return chain.proceed();
+                    });
+        }
+        module.log(Log.INFO, DouyinModule.TAG, "playlet landscape unlock hooked: "
+                + targets.size() + (own.isEmpty() ? " (incl. overrides)" : ""));
+    }
+
+    private static boolean overridesSuperclass(Class<?> type, Method method) {
+        for (Class<?> current = type.getSuperclass(); current != null;
+             current = current.getSuperclass()) {
+            try {
+                current.getDeclaredMethod(method.getName(), method.getParameterTypes());
+                return true;
+            } catch (NoSuchMethodException ignored) {
+                // 继续往上找。
+            }
+        }
+        return false;
+    }
+
     static void installSwipeGuardBypass(DouyinModule module, ClassLoader loader) throws Exception {
         Class<?> layout = Class.forName(GUARD_CLASS, false, loader);
         Method dispatch = layout.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
