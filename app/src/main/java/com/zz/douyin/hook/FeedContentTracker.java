@@ -584,7 +584,9 @@ final class FeedContentTracker {
         // Only ad-exclusive markers may decide the skip. adAwemeSource / asyncAdInfo /
         // linkAdData exist on ordinary videos too (40.8 fills asyncAdInfo for every feed
         // item), so using them skipped the whole feed; they are logged for diagnosis only.
-        boolean advertisement = ad || rawAd != null || gdAd != null;
+        // 短剧“看广告解锁”作品带 adChargePassiveUnlockConfig：用户要靠看完它解锁下一集，不能跳过。
+        boolean adUnlock = readField(type, aweme, "adChargePassiveUnlockConfig") != null;
+        boolean advertisement = !adUnlock && (ad || rawAd != null || gdAd != null);
         boolean photoContent = photo || awemeType == 0xA3;
         String adMarkers = adMarkerText(ad, rawAd, adSource, gdAd, asyncAdInfo, linkAdData);
         FilterPreferences.Values activeSettings =

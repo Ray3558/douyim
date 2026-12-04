@@ -90,6 +90,8 @@ final class PlayletAdSkipper {
     private static Method awemeGetAd;
     private static Field awemeIsAd;
     private static Field awemeRawAd;
+    /** 短剧“看广告解锁”作品的配置；带它的作品不自动跳过。 */
+    private static Field awemeAdUnlockConfig;
     private static Field playletInfoField;
     private static volatile boolean installed;
     private static volatile boolean itemSignals;
@@ -126,6 +128,7 @@ final class PlayletAdSkipper {
             awemeGetAd = findMethodOrNull(awemeClass, "getAd");
             awemeIsAd = findFieldOrNull(awemeClass, "isAd");
             awemeRawAd = findFieldOrNull(awemeClass, "awemeRawAd");
+            awemeAdUnlockConfig = findFieldOrNull(awemeClass, "adChargePassiveUnlockConfig");
             playletInfoField = findFieldOrNull(awemeClass, "adPlayletExtraInfo");
             if (awemeGetAd == null && awemeIsAd == null && awemeRawAd == null) {
                 throw new NoSuchMethodException("Aweme.getAd/isAd/awemeRawAd");
@@ -430,7 +433,7 @@ final class PlayletAdSkipper {
         }
         PagerState state = state(pager);
         state.generation++;
-        if (aweme == null || !isAd(aweme) || isForcePlayFinished(aweme)) {
+        if (aweme == null || !isAd(aweme) || isForcePlayFinished(aweme) || isAdUnlock(aweme)) {
             return;
         }
         if (state.pending) {
@@ -666,6 +669,15 @@ final class PlayletAdSkipper {
                 return true;
             }
             return awemeRawAd != null && awemeRawAd.get(aweme) != null;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return false;
+        }
+    }
+
+    /** 看广告解锁付费集数的作品：用户要看完它才能解锁，不能自动跳过。 */
+    private static boolean isAdUnlock(Object aweme) {
+        try {
+            return awemeAdUnlockConfig != null && awemeAdUnlockConfig.get(aweme) != null;
         } catch (ReflectiveOperationException | RuntimeException error) {
             return false;
         }
